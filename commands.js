@@ -181,8 +181,8 @@ const menuText = (p, name) => `╭━━━〔 *${config.BOT_NAME}* 〕━━━
 ╰━━━━━━━━━━━━━━━━━━╯
 
 🎧 *AUDIO*
- ➤ ${p}saudio  _(video / audio ekata reply)_
- ➤ ${p}saudio ptt  _(voice note widiyata)_
+ ➤ ${p}saudio  _(video ekata reply - sticker wage sound video)_
+ ➤ ${p}saudio mp3  ·  ${p}saudio ptt
 
 🔓 *VIEW ONCE*
  ➤ ${p}vv  _(view once ekata reply)_
@@ -261,25 +261,40 @@ export async function handleCommand(session, msg) {
 
     try {
         switch (cmd) {
-            // 🎧 .saudio - video / audio -> audio
+            // 🎧 .saudio - video -> sticker wage auto-loop video (sound ekka, speaker icon eken unmute)
+            //    .saudio mp3 -> audio file | .saudio ptt -> voice note
             case 'saudio': case 'audio': {
                 const { msg: q } = getQuoted(msg.message);
                 const own = unwrap(msg.message);
                 const src = findMedia(q || {}) || findMedia(own);
-                if (!src || !['video', 'audio', 'document'].includes(src.type)) return reply(`❌ Video / audio ekakata *reply* karala ${prefix}saudio kiyala danna.\n_Voice note ekak widiyata ganna: ${prefix}saudio ptt_`);
+                const mode = (args[0] || '').toLowerCase();
+                const audioOnly = mode === 'mp3' || mode === 'ptt';
+                const okTypes = audioOnly ? ['video', 'audio', 'document'] : ['video', 'document'];
+                if (!src || !okTypes.includes(src.type)) return reply(`❌ Video ekakata *reply* karala ${prefix}saudio kiyala danna.\n_Audio file ekak ganna: ${prefix}saudio mp3 · voice note: ${prefix}saudio ptt_`);
                 await react('🔄');
-                const ptt = (args[0] || '').toLowerCase() === 'ptt';
-                const input = tmpFile('in'), output = tmpFile(ptt ? 'ogg' : 'mp3');
+                const ptt = mode === 'ptt';
+                const input = tmpFile('in'), output = tmpFile(audioOnly ? (ptt ? 'ogg' : 'mp3') : 'mp4');
                 try {
                     fs.writeFileSync(input, await download(src.node, src.type));
-                    await runFfmpeg(ptt
-                        ? ['-i', input, '-vn', '-c:a', 'libopus', '-b:a', '48k', '-ac', '1', '-ar', '48000', '-f', 'ogg', output]
-                        : ['-i', input, '-vn', '-c:a', 'libmp3lame', '-b:a', '128k', output]);
-                    const audio = fs.readFileSync(output);
-                    if (!audio.length) throw new Error('Audio eka hadanna bari una (video eke audio nathi wage)');
-                    await sock.sendMessage(from, ptt
-                        ? { audio, mimetype: 'audio/ogg; codecs=opus', ptt: true }
-                        : { audio, mimetype: 'audio/mpeg', ptt: false }, { quoted: msg });
+                    if (audioOnly) {
+                        await runFfmpeg(ptt
+                            ? ['-i', input, '-vn', '-c:a', 'libopus', '-b:a', '48k', '-ac', '1', '-ar', '48000', '-f', 'ogg', output]
+                            : ['-i', input, '-vn', '-c:a', 'libmp3lame', '-b:a', '128k', output]);
+                    } else {
+                        // loop-style small video, sound ekka (max 480px, 60s)
+                        await runFfmpeg(['-i', input, '-t', '60',
+                            '-vf', "scale='if(gt(iw,ih),min(480,iw),-2)':'if(gt(iw,ih),-2,min(480,ih))',format=yuv420p",
+                            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', output]);
+                    }
+                    const out = fs.readFileSync(output);
+                    if (!out.length) throw new Error('Hadanna bari una');
+                    if (audioOnly) {
+                        await sock.sendMessage(from, ptt
+                            ? { audio: out, mimetype: 'audio/ogg; codecs=opus', ptt: true }
+                            : { audio: out, mimetype: 'audio/mpeg', ptt: false }, { quoted: msg });
+                    } else {
+                        await sock.sendMessage(from, { video: out, mimetype: 'video/mp4', gifPlayback: true });
+                    }
                     await react('✅');
                 } finally {
                     for (const f of [input, output]) fs.rm(f, () => { });
