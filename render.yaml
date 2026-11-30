@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: tech-arcade-sautio-bot
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: OWNER_NUMBERS
+        sync: false
+      - key: MONGO_URI
+        sync: false
