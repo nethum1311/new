@@ -181,8 +181,8 @@ const menuText = (p, name) => `╭━━━〔 *${config.BOT_NAME}* 〕━━━
 ╰━━━━━━━━━━━━━━━━━━╯
 
 🎧 *AUDIO*
- ➤ ${p}saudio  _(video ekata reply - sticker wage sound video)_
- ➤ ${p}saudio mp3  ·  ${p}saudio ptt
+ ➤ ${p}saudio  _(video ekata reply - sticker)_
+ ➤ ${p}saudio gif  ·  ${p}saudio mp3  ·  ${p}saudio ptt
 
 🔓 *VIEW ONCE*
  ➤ ${p}vv  _(view once ekata reply)_
@@ -261,8 +261,8 @@ export async function handleCommand(session, msg) {
 
     try {
         switch (cmd) {
-            // 🎧 .saudio - video -> sticker wage auto-loop video (sound ekka, speaker icon eken unmute)
-            //    .saudio mp3 -> audio file | .saudio ptt -> voice note
+            // 🎧 .saudio - video -> animated WebP sticker (WhatsApp sticker format, 512x512, max ~500KB)
+            //    .saudio gif -> silent loop video | .saudio mp3 -> audio | .saudio ptt -> voice note
             case 'saudio': case 'audio': {
                 const { msg: q } = getQuoted(msg.message);
                 const own = unwrap(msg.message);
@@ -270,21 +270,40 @@ export async function handleCommand(session, msg) {
                 const mode = (args[0] || '').toLowerCase();
                 const audioOnly = mode === 'mp3' || mode === 'ptt';
                 const okTypes = audioOnly ? ['video', 'audio', 'document'] : ['video', 'document'];
-                if (!src || !okTypes.includes(src.type)) return reply(`❌ Video ekakata *reply* karala ${prefix}saudio kiyala danna.\n_Audio file ekak ganna: ${prefix}saudio mp3 · voice note: ${prefix}saudio ptt_`);
+                if (!src || !okTypes.includes(src.type)) return reply(`❌ Video ekakata *reply* karala ${prefix}saudio kiyala danna.\n_Sticker: ${prefix}saudio · Sound sticker: ${prefix}saudio sound · GIF: ${prefix}saudio gif · Audio: ${prefix}saudio mp3 · Voice note: ${prefix}saudio ptt_`);
                 await react('🔄');
                 const ptt = mode === 'ptt';
-                const input = tmpFile('in'), output = tmpFile(audioOnly ? (ptt ? 'ogg' : 'mp3') : 'mp4');
+                const isGif = mode === 'gif';
+                const isSound = mode === 'sound';   // ඔයාගේ WebM + Opus version (WhatsApp sticker ලෙස render වෙන්නේ නැති වෙන්න පුළුවන්)
+                const input = tmpFile('in');
+                const output = tmpFile(audioOnly ? (ptt ? 'ogg' : 'mp3') : isGif ? 'mp4' : isSound ? 'webm' : 'webp');
                 try {
                     fs.writeFileSync(input, await download(src.node, src.type));
                     if (audioOnly) {
                         await runFfmpeg(ptt
                             ? ['-i', input, '-vn', '-c:a', 'libopus', '-b:a', '48k', '-ac', '1', '-ar', '48000', '-f', 'ogg', output]
                             : ['-i', input, '-vn', '-c:a', 'libmp3lame', '-b:a', '128k', output]);
-                    } else {
-                        // loop-style small video, sound ekka (max 480px, 60s)
+                    } else if (isGif) {
                         await runFfmpeg(['-i', input, '-t', '60',
                             '-vf', "scale='if(gt(iw,ih),min(480,iw),-2)':'if(gt(iw,ih),-2,min(480,ih))',format=yuv420p",
-                            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', output]);
+                            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-an', '-movflags', '+faststart', output]);
+                    } else if (isSound) {
+                        // ඔයාගේ code එකෙන්: 512x512, තත්පර 10, VP9 + Opus audio, 500k bitrate
+                        const dur = src.node.seconds || 0;
+                        if (dur > 10) await reply(`⚠️ වීඩියෝ එක තත්පර 10ට වඩා දිගයි. පළමු තත්පර 10 විතරක් ගන්නවා.`);
+                        await runFfmpeg(['-i', input, '-t', '10',
+                            '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0',
+                            '-c:v', 'libvpx-vp9', '-b:v', '500k', '-c:a', 'libopus', '-b:a', '64k', '-f', 'webm', output]);
+                    } else {
+                        // WhatsApp sticker: animated WebP 512x512. Size 500KB wena wenakan quality walata kuda karanawa.
+                        const vf = (fps) => `scale=512:512:force_original_aspect_ratio=decrease,fps=${fps},pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`;
+                        let size = Infinity;
+                        for (const [fps, q] of [[15, 60], [12, 45], [10, 30]]) {
+                            await runFfmpeg(['-i', input, '-t', '6', '-vf', vf(fps), '-loop', '0', '-c:v', 'libwebp_anim', '-q:v', String(q), '-an', '-f', 'webp', output]);
+                            size = fs.statSync(output).size;
+                            if (size <= 500 * 1024) break;
+                        }
+                        if (size > 500 * 1024) throw new Error('Sticker eka 500KB ta wada wenawa. Keti video ekak try karanna.');
                     }
                     const out = fs.readFileSync(output);
                     if (!out.length) throw new Error('Hadanna bari una');
@@ -292,8 +311,10 @@ export async function handleCommand(session, msg) {
                         await sock.sendMessage(from, ptt
                             ? { audio: out, mimetype: 'audio/ogg; codecs=opus', ptt: true }
                             : { audio: out, mimetype: 'audio/mpeg', ptt: false }, { quoted: msg });
+                    } else if (isGif) {
+                        await sock.sendMessage(from, { video: out, mimetype: 'video/mp4', gifPlayback: true }, { quoted: msg });
                     } else {
-                        await sock.sendMessage(from, { video: out, mimetype: 'video/mp4', gifPlayback: true });
+                        await sock.sendMessage(from, { sticker: out }, { quoted: msg });   // webp (default) / webm (sound)
                     }
                     await react('✅');
                 } finally {
