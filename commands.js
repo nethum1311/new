@@ -288,12 +288,14 @@ export async function handleCommand(session, msg) {
                             '-vf', "scale='if(gt(iw,ih),min(480,iw),-2)':'if(gt(iw,ih),-2,min(480,ih))',format=yuv420p",
                             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-an', '-movflags', '+faststart', output]);
                     } else if (isSound) {
-                        // ඔයාගේ code එකෙන්: 512x512, තත්පර 10, VP9 + Opus audio, 500k bitrate
-                        const dur = src.node.seconds || 0;
-                        if (dur > 10) await reply(`⚠️ වීඩියෝ එක තත්පර 10ට වඩා දිගයි. පළමු තත්පර 10 විතරක් ගන්නවා.`);
-                        await runFfmpeg(['-i', input, '-t', '10',
-                            '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0',
-                            '-c:v', 'libvpx-vp9', '-b:v', '500k', '-c:a', 'libopus', '-b:a', '64k', '-f', 'webm', output]);
+                        // ඔයාගේ අලුත් WebM + Opus version: තත්පර 7, mono audio, audio නැතත් error නැහැ, 1MB limit
+                        await runFfmpeg(['-i', input, '-t', '7',
+                            '-map', '0:v:0', '-map', '0:a:0?',
+                            '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0,fps=15',
+                            '-c:v', 'libvpx-vp9', '-b:v', '200k',
+                            '-c:a', 'libopus', '-b:a', '64k', '-ac', '1',
+                            '-shortest', '-f', 'webm', output]);
+                        if (fs.statSync(output).size / 1024 > 1000) throw new Error('Sticker eka 1MB ta wada wenawa. Keti video ekak try karanna.');
                     } else {
                         // WhatsApp sticker: animated WebP 512x512. Size 500KB wena wenakan quality walata kuda karanawa.
                         const vf = (fps) => `scale=512:512:force_original_aspect_ratio=decrease,fps=${fps},pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`;
